@@ -45,6 +45,9 @@ class FaceRecognitionService {
       int cropY = max(0, box.top.toInt());
       int cropW = min(rotatedImage.width - cropX, box.width.toInt());
       int cropH = min(rotatedImage.height - cropY, box.height.toInt());
+      if (cropW <= 0 || cropH <= 0) {
+        return null;
+      }
 
       final croppedImage = img.copyCrop(
         rotatedImage,

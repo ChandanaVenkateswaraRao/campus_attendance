@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 
@@ -22,7 +23,9 @@ class CameraService {
       camera,
       ResolutionPreset.high,
       enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.yuv420,
+      imageFormatGroup: Platform.isAndroid
+          ? ImageFormatGroup.nv21
+          : ImageFormatGroup.bgra8888,
     );
     await _controller!.initialize();
   }
@@ -61,8 +64,6 @@ class CameraService {
     if (_controller != null && _controller!.value.isInitialized) {
       if (!_controller!.value.isStreamingImages) {
         _controller!.startImageStream((CameraImage image) {
-          // Log frame metadata to verify the stream is active without rendering
-          debugPrint('Received frame: ${image.width}x${image.height} Format: ${image.format.group}');
           onImage(image);
         });
       }

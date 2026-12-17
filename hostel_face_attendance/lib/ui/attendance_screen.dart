@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:isar/isar.dart';
-import 'dart:ui';
 import '../services/camera_service.dart';
 import '../services/object_tracker.dart';
 import '../models/models.dart';
@@ -36,7 +35,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   final Map<int, List<FaceEmbedding>> _studentEmbeddings = {};
   final Map<int, double> _studentMaxSimilarity = {};
   double _zoomLevel = 1.0;
-  double _sheetExtent = 0.35;
+  final ValueNotifier<double> _sheetExtentNotifier = ValueNotifier<double>(0.35);
+  final DraggableScrollableController _sheetController =
+      DraggableScrollableController();
 
   AttendanceRecord? _existingRecord;
 
@@ -99,39 +100,32 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     Map<Rect, String> newRecognizedNames = {};
 
-    if (faces.isNotEmpty && _expectedStudents.isNotEmpty) {
-      for (var face in faces) {
-        if (face.embedding != null && face.embedding!.isNotEmpty) {
-          // Find matching student
-          for (var student in _expectedStudents) {
-            final savedEmbeddings = _studentEmbeddings[student.id] ?? [];
-            for (var saved in savedEmbeddings) {
-              if (saved.vector.length != face.embedding!.length) continue;
+    if (faces.isNotEmpty) {
+      if (_expectedStudents.isNotEmpty) {
+        for (var face in faces) {
+          if (face.embedding != null && face.embedding!.isNotEmpty) {
+            // Find matching student
+            for (var student in _expectedStudents) {
+              final savedEmbeddings = _studentEmbeddings[student.id] ?? [];
+              for (var saved in savedEmbeddings) {
+                if (saved.vector.length != face.embedding!.length) continue;
 
-              double similarity = _cosineSimilarity(
-                face.embedding!,
-                saved.vector,
-              );
+                double similarity = _cosineSimilarity(
+                  face.embedding!,
+                  saved.vector,
+                );
 
-              if (similarity > 0.80) {
-                // Threshold
-                newRecognizedNames[face.face.boundingBox] = student.name;
-              }
+                final currentMax = _studentMaxSimilarity[student.id] ?? 0.0;
+                if (similarity > currentMax) {
+                  _studentMaxSimilarity[student.id] = similarity;
+                }
 
-              // Update UI max similarity
-              if (mounted) {
-                setState(() {
-                  final currentMax = _studentMaxSimilarity[student.id] ?? 0.0;
-                  if (similarity > currentMax) {
-                    _studentMaxSimilarity[student.id] = similarity;
+                if (similarity > 0.80) {
+                  newRecognizedNames[face.face.boundingBox] = student.name;
+                  if (_attendanceStatus[student.id] != true) {
+                    _attendanceStatus[student.id] = true;
                   }
-                  if (similarity > 0.80) {
-                    // Threshold
-                    if (_attendanceStatus[student.id] != true) {
-                      _attendanceStatus[student.id] = true;
-                    }
-                  }
-                });
+                }
               }
             }
           }
@@ -376,6 +370,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   void dispose() {
+    _sheetExtentNotifier.dispose();
+    _sheetController.dispose();
     _cameraService.stopImageStream();
     _mlWorker.stop();
     _cameraService.dispose();
@@ -416,72 +412,51 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       body: Stack(
         children: [
           // The camera feed and bounding boxes
-          SizedBox.expand(
-            child: FittedBox(
-              fit: BoxFit.cover,
-              child: SizedBox(
-                width:
-                    _cameraService.controller!.value.previewSize?.height ??
-                    1080,
-                height:
-                    _cameraService.controller!.value.previewSize?.width ?? 1920,
-                child: Stack(
-                  children: [
-                    SizedBox.expand(
-                      child: CameraPreview(_cameraService.controller!),
-                    ),
-                    if (_faces.isNotEmpty && _imageSize != null)
+          RepaintBoundary(
+            child: SizedBox.expand(
+              child: FittedBox(
+                fit: BoxFit.cover,
+                child: SizedBox(
+                  width:
+                      _cameraService.controller!.value.previewSize?.height ??
+                      1080,
+                  height:
+                      _cameraService.controller!.value.previewSize?.width ??
+                      1920,
+                  child: Stack(
+                    children: [
                       SizedBox.expand(
-                        child: CustomPaint(
-                          painter: FacePainter(
-                            faces: _faces.map((e) => e.face).toList(),
-                            recognizedNames: _recognizedNames,
-                            imageSize: _imageSize!,
-                            isFrontCamera: _cameraService.isFrontCamera,
+                        child: CameraPreview(_cameraService.controller!),
+                      ),
+                      if (_faces.isNotEmpty && _imageSize != null)
+                        SizedBox.expand(
+                          child: CustomPaint(
+                            painter: FacePainter(
+                              faces: _faces.map((e) => e.face).toList(),
+                              recognizedNames: _recognizedNames,
+                              imageSize: _imageSize!,
+                              isFrontCamera: _cameraService.isFrontCamera,
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
 
-          // Camera Switch and Flashlight Buttons
-          Positioned(
-            top:
-                AppBar().preferredSize.height +
-                MediaQuery.of(context).padding.top +
-                10,
-            right: 16,
-            child: Column(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.5),
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    icon: const Icon(
-                      Icons.cameraswitch,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                    onPressed: () async {
-                      await _cameraService.switchCamera(_processFrame);
-                      setState(() {});
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Zoom Bar above the bottom sheet
-          Positioned(
-            bottom: MediaQuery.of(context).size.height * _sheetExtent + 16,
-            left: 0,
-            right: 0,
+          // Zoom Bar above the bottom sheet (updates independently without rebuilding camera/sheet)
+          ValueListenableBuilder<double>(
+            valueListenable: _sheetExtentNotifier,
+            builder: (context, extent, child) {
+              return Positioned(
+                bottom: MediaQuery.of(context).size.height * extent + 16,
+                left: 0,
+                right: 0,
+                child: child!,
+              );
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 40.0),
               child: CameraZoomControl(
@@ -499,86 +474,101 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           // Draggable Bottom Sheet Overlay
           NotificationListener<DraggableScrollableNotification>(
             onNotification: (notification) {
-              setState(() {
-                _sheetExtent = notification.extent;
-              });
-              return true;
+              _sheetExtentNotifier.value = notification.extent;
+              return false;
             },
             child: DraggableScrollableSheet(
+              controller: _sheetController,
               initialChildSize: 0.35,
               minChildSize: 0.15,
               maxChildSize: 0.8,
+              snap: true,
+              snapSizes: const [0.15, 0.35, 0.8],
+              snapAnimationDuration: const Duration(milliseconds: 220),
               builder: (context, scrollController) {
-                return ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(32),
-                  ),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.70),
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(32),
+                return RepaintBoundary(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(32),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.14),
+                          blurRadius: 16,
+                          offset: const Offset(0, -4),
                         ),
-                        border: Border(
-                          top: BorderSide(
-                            color: Colors.white.withOpacity(0.5),
-                            width: 1.5,
-                          ),
-                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(32),
                       ),
                       child: CustomScrollView(
                         controller: scrollController,
+                        physics: const ClampingScrollPhysics(),
                         slivers: [
                           SliverToBoxAdapter(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // Drag handle
-                                Center(
-                                  child: Container(
-                                    margin: const EdgeInsets.only(
-                                      top: 12,
-                                      bottom: 8,
-                                    ),
-                                    height: 5,
-                                    width: 40,
-                                    decoration: BoxDecoration(
-                                      color: Colors.grey.withOpacity(0.5),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 24,
-                                    vertical: 8,
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      const Text(
-                                        'Expected Students',
-                                        style: TextStyle(
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                final target =
+                                    _sheetExtentNotifier.value < 0.5 ? 0.8 : 0.35;
+                                _sheetController.animateTo(
+                                  target,
+                                  duration: const Duration(milliseconds: 250),
+                                  curve: Curves.easeOutCubic,
+                                );
+                              },
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // Drag handle
+                                  Center(
+                                    child: Container(
+                                      margin: const EdgeInsets.only(
+                                        top: 12,
+                                        bottom: 8,
                                       ),
-                                      Text(
-                                        '${_attendanceStatus.values.where((v) => v).length} / ${_expectedStudents.length}',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          color: Colors.grey.shade700,
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                      height: 5,
+                                      width: 40,
+                                      decoration: BoxDecoration(
+                                        color: Colors.grey.withValues(alpha: 0.5),
+                                        borderRadius: BorderRadius.circular(10),
                                       ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                                const Divider(),
-                              ],
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 24,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        const Text(
+                                          'Expected Students',
+                                          style: TextStyle(
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${_attendanceStatus.values.where((v) => v).length} / ${_expectedStudents.length}',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            color: Colors.grey.shade700,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(),
+                                ],
+                              ),
                             ),
                           ),
                           if (_expectedStudents.isEmpty)

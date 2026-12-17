@@ -29,11 +29,13 @@ class _AuthScreenState extends State<AuthScreen> {
           setState(() => _isLoading = false);
           Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => HomeScreen(isar: globalIsar)));
         }
-      } catch (e) {
+      } catch (_) {
         if (mounted) {
           setState(() => _isLoading = false);
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Login succeeded, but data sync failed: $e'),
+            content: const Text(
+              'Login succeeded, but cloud data sync could not complete offline.',
+            ),
             backgroundColor: Colors.orange.shade600,
           ));
           Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => HomeScreen(isar: globalIsar)));

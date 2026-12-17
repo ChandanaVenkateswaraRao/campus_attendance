@@ -28,6 +28,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
   List<_HistoryData> _historyData = [];
   List<dynamic> _allLeaves = [];
   bool _isLoading = true;
+  bool _isOffline = false;
   DateTime _selectedDate = DateTime.now();
   StudentFilter _filter = StudentFilter.all;
 
@@ -38,7 +39,10 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
   }
 
   Future<void> _loadRecords() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _isOffline = false;
+    });
 
     try {
       final syncService = SyncService(widget.isar);
@@ -51,7 +55,12 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
 
       final Map<String, Map<String, dynamic>> latestRecords = {};
       for (var r in records) {
-        final roomName = r['room_name'] as String;
+        final roomName = (r['room_name'] as String?) ?? 'Unknown';
+        final presentList = (r['present_students'] as List<dynamic>?) ?? [];
+        // Skip broken empty 'Unknown' records created before room link loading was fixed
+        if (roomName == 'Unknown' && presentList.isEmpty) {
+          continue;
+        }
         if (!latestRecords.containsKey(roomName)) {
           latestRecords[roomName] = r;
         }
@@ -59,39 +68,90 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
 
       List<_HistoryData> data = [];
       for (var record in latestRecords.values) {
-        final roomName = record['room_name'] as String;
-        final room = await widget.isar.rooms
-            .filter()
-            .nameEqualTo(roomName)
-            .findFirst();
-        final roomId = room?.id;
+        var roomName = (record['room_name'] as String?) ?? 'Unknown';
+        final presentStudentsList =
+            (record['present_students'] as List<dynamic>?) ?? [];
+
+        Room? room;
+        if (roomName != 'Unknown') {
+          room = await widget.isar.rooms
+              .filter()
+              .nameEqualTo(roomName)
+              .findFirst();
+        }
+
+        // If room couldn't be matched by name (e.g. 'Unknown'), infer from a present student
+        if (room == null && presentStudentsList.isNotEmpty) {
+          for (var p in presentStudentsList) {
+            final regNo = p['studentId']?.toString();
+            final pId = (p['id'] as num?)?.toInt();
+            Student? matchedStudent;
+            if (regNo != null && regNo.isNotEmpty) {
+              matchedStudent = await widget.isar.students
+                  .filter()
+                  .studentIdEqualTo(regNo)
+                  .findFirst();
+            }
+            matchedStudent ??= pId != null
+                ? await widget.isar.students.get(pId)
+                : null;
+            if (matchedStudent != null) {
+              await matchedStudent.room.load();
+              if (matchedStudent.room.value != null) {
+                room = matchedStudent.room.value;
+                roomName = room!.name;
+                break;
+              }
+            }
+          }
+        }
 
         List<Student> allStudents = [];
-        if (roomId != null) {
+        if (room != null) {
           allStudents = await widget.isar.students
               .filter()
-              .room((q) => q.idEqualTo(roomId))
+              .room((q) => q.idEqualTo(room!.id))
               .findAll();
         }
 
-        final presentStudentsList = record['present_students'] as List<dynamic>;
         final presentIds = presentStudentsList
-            .map((s) => s['id'] as int)
+            .where((s) => s['id'] != null)
+            .map((s) => (s['id'] as num).toInt())
+            .toSet();
+        final presentRegIds = presentStudentsList
+            .where((s) => s['studentId'] != null)
+            .map((s) => s['studentId'].toString())
             .toSet();
 
         final present = <Student>[];
         final absent = <Student>[];
-        for (var s in allStudents) {
-          if (presentIds.contains(s.id)) {
-            present.add(s);
-          } else {
-            absent.add(s);
+        if (allStudents.isNotEmpty) {
+          for (var s in allStudents) {
+            if (presentIds.contains(s.id) ||
+                presentRegIds.contains(s.studentId)) {
+              present.add(s);
+            } else {
+              absent.add(s);
+            }
+          }
+        } else {
+          // Fallback if room isn't on this device: still show recorded present students
+          for (var s in presentStudentsList) {
+            present.add(
+              Student()
+                ..id = (s['id'] as num?)?.toInt() ?? Isar.autoIncrement
+                ..name = (s['name'] as String?) ?? 'Unknown Student'
+                ..studentId = (s['studentId'] as String?) ?? '',
+            );
           }
         }
 
+        final normalizedRecord = Map<String, dynamic>.from(record);
+        normalizedRecord['room_name'] = roomName;
+
         data.add(
           _HistoryData(
-            record,
+            normalizedRecord,
             present,
             absent,
             DateTime.parse(record['timestamp']),
@@ -102,22 +162,18 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
       if (mounted) {
         setState(() {
           _historyData = data;
+          _isOffline = false;
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _historyData = [];
+          _allLeaves = [];
+          _isOffline = true;
           _isLoading = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Could not load history. Ensure you have an internet connection. Error: $e',
-            ),
-          ),
-        );
       }
     }
   }
@@ -288,7 +344,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                         style: ElevatedButton.styleFrom(
                           minimumSize: const Size(double.infinity, 50),
                         ),
-                        onPressed: () async {
+                            onPressed: () async {
                           setModalState(() => isSaving = true);
                           try {
                             final presentStudentsList = allStudents
@@ -320,12 +376,12 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                               );
                               _loadRecords(); // Refresh the list
                             }
-                          } catch (e) {
+                          } catch (_) {
                             if (ctx.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
+                                const SnackBar(
                                   content: Text(
-                                    'Failed to update. Ensure you have an internet connection. Error: $e',
+                                    'Failed to update attendance. Please check your internet connection.',
                                   ),
                                 ),
                               );
@@ -427,6 +483,37 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
+                : _isOffline
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.wifi_off_rounded,
+                            size: 64,
+                            color: Colors.grey.shade400,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'No internet connection.\nConnect to the internet to view attendance history.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.grey.shade600,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          OutlinedButton.icon(
+                            onPressed: _loadRecords,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
                 : _historyData.isEmpty
                 ? Center(
                     child: Column(

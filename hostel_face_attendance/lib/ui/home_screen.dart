@@ -5,11 +5,14 @@ import 'room_list_screen.dart';
 import 'sync_screen.dart';
 import 'attendance_history_screen.dart';
 import 'auth_screen.dart';
+import 'app_lock_settings_screen.dart';
 import 'requests_screen.dart';
 import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import '../services/sync_service.dart';
 import '../services/auth_service.dart';
+import '../services/app_lock_service.dart';
+import '../services/notification_service.dart';
 
 class HomeScreen extends StatefulWidget {
   final Isar isar;
@@ -33,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadProfile();
+    NotificationService().scheduleDailyAttendanceReminder();
     
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen((List<ConnectivityResult> results) async {
       if (results.contains(ConnectivityResult.mobile) || 
@@ -148,6 +152,27 @@ class _HomeScreenState extends State<HomeScreen> {
             onSelected: (value) async {
               if (value == 'profile') {
                 _showProfile();
+              } else if (value == 'reminder') {
+                final enabled = await NotificationService().isReminderEnabled();
+                await NotificationService().setReminderEnabled(!enabled);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        !enabled
+                            ? 'Daily 8:30 PM attendance reminder enabled'
+                            : 'Daily 8:30 PM attendance reminder disabled',
+                      ),
+                    ),
+                  );
+                }
+              } else if (value == 'app_lock') {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (ctx) => const AppLockSettingsScreen(),
+                  ),
+                );
               } else if (value == 'logout') {
                 showDialog(
                   context: context,
@@ -173,6 +198,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   });
 
                   await _authService.logout();
+                  await AppLockService().clearAppLock();
 
                   if (context.mounted) {
                     Navigator.pop(context); // close dialog
@@ -181,13 +207,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       MaterialPageRoute(builder: (ctx) => const AuthScreen()),
                     );
                   }
-                } catch (e) {
+                } catch (_) {
                   if (context.mounted) {
                     Navigator.pop(context); // close dialog
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(
-                          'Cannot logout: Network required to safely backup data. Error: $e',
+                        content: const Text(
+                          'Cannot logout: Internet connection is required to safely back up your data.',
                         ),
                         backgroundColor: Colors.red.shade600,
                         duration: const Duration(seconds: 4),
@@ -199,6 +225,11 @@ class _HomeScreenState extends State<HomeScreen> {
             },
             itemBuilder: (BuildContext context) => [
               const PopupMenuItem(value: 'profile', child: Text('Profile')),
+              const PopupMenuItem(
+                value: 'reminder',
+                child: Text('Toggle 8:30 PM Reminder'),
+              ),
+              const PopupMenuItem(value: 'app_lock', child: Text('App Lock')),
               const PopupMenuItem(value: 'logout', child: Text('Logout')),
             ],
           ),
@@ -226,9 +257,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 _buildModernCard(
                   context,
-                  title: 'Registration',
-                  subtitle: 'Manage rooms & register students',
-                  icon: Icons.person_add_rounded,
+                  title: 'Face Registration',
+                  subtitle: 'Capture student faces by room',
+                  icon: Icons.face_retouching_natural_rounded,
                   color: Colors.blueAccent,
                   onTap: () {
                     Navigator.push(

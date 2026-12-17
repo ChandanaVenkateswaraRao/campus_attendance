@@ -42,11 +42,16 @@ class MlWorker {
 
       Uint8List bytes;
       InputImageFormat inputImageFormat;
+      int bytesPerRow = width;
 
-      if (image.format.group == ImageFormatGroup.yuv420) {
+      if (image.format.group == ImageFormatGroup.nv21 && image.planes.isNotEmpty) {
+        bytes = image.planes[0].bytes;
+        inputImageFormat = InputImageFormat.nv21;
+        bytesPerRow = image.planes[0].bytesPerRow;
+      } else if (image.format.group == ImageFormatGroup.yuv420 && image.planes.length >= 3) {
         final int nv21Size = (width * height * 1.5).toInt();
         bytes = Uint8List(nv21Size);
-        
+
         final yBuffer = image.planes[0].bytes;
         final uBuffer = image.planes[1].bytes;
         final vBuffer = image.planes[2].bytes;
@@ -54,20 +59,25 @@ class MlWorker {
         int yIndex = 0;
         final int yRowStride = image.planes[0].bytesPerRow;
         for (int y = 0; y < height; y++) {
-          int rowStart = y * yRowStride;
-          bytes.setRange(yIndex, yIndex + width, yBuffer.sublist(rowStart, rowStart + width));
+          final int rowStart = y * yRowStride;
+          if (rowStart + width <= yBuffer.length) {
+            bytes.setRange(yIndex, yIndex + width, yBuffer, rowStart);
+          }
           yIndex += width;
         }
 
         int uvIndex = width * height;
-        final int uvRowStride = image.planes[1].bytesPerRow;
-        final int uvPixelStride = image.planes[1].bytesPerPixel ?? 1;
+        final int uRowStride = image.planes[1].bytesPerRow;
+        final int uPixelStride = image.planes[1].bytesPerPixel ?? 1;
+        final int vRowStride = image.planes[2].bytesPerRow;
+        final int vPixelStride = image.planes[2].bytesPerPixel ?? 1;
 
         for (int y = 0; y < height ~/ 2; y++) {
           for (int x = 0; x < width ~/ 2; x++) {
-            int uvOffset = y * uvRowStride + x * uvPixelStride;
-            bytes[uvIndex++] = vBuffer[uvOffset];
-            bytes[uvIndex++] = uBuffer[uvOffset];
+            final int uOffset = y * uRowStride + x * uPixelStride;
+            final int vOffset = y * vRowStride + x * vPixelStride;
+            bytes[uvIndex++] = vOffset < vBuffer.length ? vBuffer[vOffset] : 128;
+            bytes[uvIndex++] = uOffset < uBuffer.length ? uBuffer[uOffset] : 128;
           }
         }
         inputImageFormat = InputImageFormat.nv21;
@@ -78,8 +88,11 @@ class MlWorker {
         }
         bytes = allBytes.done().buffer.asUint8List();
         inputImageFormat = InputImageFormat.bgra8888;
+        if (image.planes.isNotEmpty) {
+          bytesPerRow = image.planes[0].bytesPerRow;
+        }
       }
-      
+
       final imageSize = Size(width.toDouble(), height.toDouble());
       final imageRotation = InputImageRotationValue.fromRawValue(sensorOrientation) ?? InputImageRotation.rotation90deg;
 
@@ -87,7 +100,7 @@ class MlWorker {
         size: imageSize,
         rotation: imageRotation,
         format: inputImageFormat,
-        bytesPerRow: width,
+        bytesPerRow: bytesPerRow,
       );
 
       final inputImage = InputImage.fromBytes(bytes: bytes, metadata: metadata);

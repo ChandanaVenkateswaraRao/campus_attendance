@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { BrowserRouter as Router, Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, ClipboardList, LogOut, Search, RefreshCw, X, Building, Grid, Layers, Hash, Calendar, GraduationCap, Edit2, Trash2 } from 'lucide-react';
+import { LayoutDashboard, Users, ClipboardList, LogOut, Search, RefreshCw, X, Building, Grid, Layers, Hash, Calendar, GraduationCap, Edit2, Trash2, DoorOpen } from 'lucide-react';
 import toast, { Toaster } from 'react-hot-toast';
 import LeavesAndOutings from './LeavesAndOutings';
 import Report from './Report';
-
-const API_BASE = 'http://localhost:3000/api';
+import RoomsAndImport from './RoomsAndImport';
+import { API_BASE } from './config';
 
 const FIXED_HOSTELS = [
   "MH1-Nelson Mandela",
@@ -710,6 +710,7 @@ function Sidebar({ onLogout, user }) {
   
   const navItems = [
     { path: '/', label: 'Attendance', icon: LayoutDashboard },
+    { path: '/rooms', label: 'Rooms & Onboarding', icon: DoorOpen },
     { path: '/students', label: 'Student Details', icon: GraduationCap },
     { path: '/requests', label: 'Leave & Outings', icon: ClipboardList },
   ];
@@ -1043,6 +1044,7 @@ function App() {
             <div className="max-w-7xl mx-auto">
               <Routes>
                 <Route path="/" element={<Dashboard user={user} />} />
+                <Route path="/rooms" element={<RoomsAndImport user={user} />} />
                 <Route path="/students" element={<StudentDetails user={user} />} />
                 <Route path="/requests" element={<LeavesAndOutings user={user} />} />
                 <Route path="/report" element={<Report user={user} />} />

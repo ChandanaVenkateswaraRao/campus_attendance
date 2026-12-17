@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { FileText, Clock, CheckCircle2, XCircle, Search } from 'lucide-react';
-
-const API_BASE = 'http://localhost:3000/api';
+import { API_BASE } from './config';
 
 export default function LeavesAndOutings({ user }) {
   const [leaves, setLeaves] = useState([]);

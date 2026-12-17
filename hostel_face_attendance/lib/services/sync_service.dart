@@ -53,9 +53,16 @@ class SyncService {
 
     try {
       final payload = pendingRecords.map((r) {
-        final roomName = r.room.value?.name ?? 'Unknown';
-        // Need to load the links if not loaded
+        r.room.loadSync();
         r.presentStudents.loadSync();
+
+        String? roomName = r.room.value?.name;
+        if (roomName == null && r.presentStudents.isNotEmpty) {
+          final firstStudent = r.presentStudents.first;
+          firstStudent.room.loadSync();
+          roomName = firstStudent.room.value?.name;
+        }
+
         final students = r.presentStudents.map((s) => {
           'id': s.id,
           'name': s.name,
@@ -64,7 +71,7 @@ class SyncService {
 
         return {
           'id': r.id,
-          'roomName': roomName,
+          'roomName': roomName ?? 'Unknown',
           'timestamp': r.timestamp.toIso8601String(),
           'presentStudents': students,
         };
@@ -77,11 +84,26 @@ class SyncService {
       ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
-        // Mark as synced locally
+        final now = DateTime.now();
+        final startOfToday = DateTime(now.year, now.month, now.day);
+
+        // Mark pending records as synced, and prune synced records from previous days
+        // so attendance history does not accumulate on the device.
         await isar.writeTxn(() async {
           for (var record in pendingRecords) {
             record.isSynced = true;
             await isar.attendanceRecords.put(record);
+          }
+
+          final oldSyncedRecords = await isar.attendanceRecords
+              .filter()
+              .isSyncedEqualTo(true)
+              .timestampLessThan(startOfToday)
+              .findAll();
+          if (oldSyncedRecords.isNotEmpty) {
+            await isar.attendanceRecords.deleteAll(
+              oldSyncedRecords.map((r) => r.id).toList(),
+            );
           }
         });
       } else {

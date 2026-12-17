@@ -4,8 +4,7 @@ import { Download, Image as ImageIcon, FileText, Globe } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { exportStyledExcel } from './excelExport';
 import toast from 'react-hot-toast';
-
-const API_BASE = 'http://localhost:3000/api';
+import { API_BASE } from './config';
 const FIXED_HOSTELS = [
   "MH1-Nelson Mandela", "MH2-Bhagat Singh", "MH3-Radha Krishna", 
   "MH7", "PG-Bharati Mens hostel", "LH1", "LH2", "LH3", "LH4"

@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:isar/isar.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/models.dart';
 import '../services/sync_service.dart';
 import 'student_list_screen.dart';
 import 'attendance_screen.dart';
-import 'excel_import_screen.dart';
 
 class RoomListScreen extends StatefulWidget {
   final Isar isar;
@@ -23,8 +21,8 @@ class RoomListScreen extends StatefulWidget {
 
 class _RoomListScreenState extends State<RoomListScreen> {
   List<Room> _rooms = [];
-
   Map<int, String> _roomStats = {};
+  bool _isRefreshing = false;
 
   @override
   void initState() {
@@ -69,110 +67,38 @@ class _RoomListScreenState extends State<RoomListScreen> {
       }
     }
 
-    setState(() {
-      _rooms = rooms;
-      _roomStats = stats;
-    });
+    if (mounted) {
+      setState(() {
+        _rooms = rooms;
+        _roomStats = stats;
+      });
+    }
   }
 
-  Future<void> _addRoom() async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add New Room'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            hintText: 'e.g. 101',
-            border: OutlineInputBorder(),
-          ),
-          autofocus: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (controller.text.trim().isNotEmpty) {
-                Navigator.pop(context, controller.text.trim());
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
-
-    if (name != null) {
-      final existing = await widget.isar.rooms
-          .filter()
-          .nameEqualTo(name)
-          .findFirst();
-      if (existing != null) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('Room already exists')));
-        }
-        return;
-      }
-
-      final connectivityResult = await Connectivity().checkConnectivity();
-      if (connectivityResult.contains(ConnectivityResult.none)) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'No internet connection. Cannot create room offline.',
-              ),
-            ),
-          );
-        }
-        return;
-      }
-
+  Future<void> _refreshFromCloud() async {
+    if (_isRefreshing) return;
+    setState(() => _isRefreshing = true);
+    try {
+      await SyncService(widget.isar).restoreFromCloud();
+      await _loadRooms();
       if (mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => const Center(child: CircularProgressIndicator()),
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Rooms & students synced from server'),
+            backgroundColor: Colors.green,
+          ),
         );
       }
-
-      final newRoom = Room()..name = name;
-      await widget.isar.writeTxn(() async {
-        await widget.isar.rooms.put(newRoom);
-      });
-
-      try {
-        await SyncService(widget.isar).backupToCloud();
-        if (mounted) {
-          Navigator.pop(context); // close dialog
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Room created successfully.'),
-              backgroundColor: Colors.green,
-            ),
-          );
-          _loadRooms();
-        }
-      } catch (e) {
-        await widget.isar.writeTxn(() async {
-          await widget.isar.rooms.delete(newRoom.id);
-        });
-        if (mounted) {
-          Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Server error. Room creation aborted.'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not sync from server. Showing offline data.'),
+          ),
+        );
       }
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
     }
   }
 
@@ -201,105 +127,115 @@ class _RoomListScreenState extends State<RoomListScreen> {
       backgroundColor: Colors.grey.shade100,
       appBar: AppBar(
         title: Text(
-          widget.isAttendanceMode ? 'Select Room to Scan' : 'Manage Rooms',
+          widget.isAttendanceMode ? 'Select Room to Scan' : 'Face Registration',
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
-      ),
-      body: _rooms.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.meeting_room_outlined,
-                    size: 64,
-                    color: Colors.grey.shade400,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'No rooms found',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 18),
-                  ),
-                ],
-              ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: _rooms.length,
-              itemBuilder: (context, index) {
-                final room = _rooms[index];
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
-                    ),
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.blueAccent.withOpacity(0.1),
-                      child: const Icon(
-                        Icons.meeting_room,
-                        color: Colors.blueAccent,
-                      ),
-                    ),
-                    title: Text(
-                      'Room ${room.name}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 18,
-                      ),
-                    ),
-                    subtitle:
-                        widget.isAttendanceMode &&
-                            _roomStats.containsKey(room.id)
-                        ? Text(
-                            _roomStats[room.id]!,
-                            style: TextStyle(
-                              color: Colors.green.shade700,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          )
-                        : null,
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _onRoomTapped(room),
-                  ),
-                );
-              },
-            ),
-      floatingActionButton: Column(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (!widget.isAttendanceMode) ...[
-            FloatingActionButton.extended(
-              heroTag: 'importExcel',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ExcelImportScreen(isar: widget.isar),
-                  ),
-                ).then((_) => _loadRooms());
-              },
-              icon: const Icon(Icons.table_chart),
-              label: const Text('Import Excel'),
-              backgroundColor: Colors.green,
-            ),
-            const SizedBox(height: 16),
-          ],
-          FloatingActionButton.extended(
-            heroTag: 'addRoom',
-            onPressed: _addRoom,
-            icon: const Icon(Icons.add),
-            label: const Text('Add Room'),
-            backgroundColor: Colors.blueAccent,
+        actions: [
+          IconButton(
+            icon: _isRefreshing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            tooltip: 'Sync rooms from Admin Dashboard',
+            onPressed: _isRefreshing ? null : _refreshFromCloud,
           ),
         ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _refreshFromCloud,
+        child: _rooms.isEmpty
+            ? ListView(
+                children: [
+                  SizedBox(
+                    height: MediaQuery.of(context).size.height * 0.65,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.meeting_room_outlined,
+                              size: 64,
+                              color: Colors.grey.shade400,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'No rooms found',
+                              style: TextStyle(
+                                color: Colors.grey.shade700,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Add rooms and students from the Central Admin Dashboard, then pull down to refresh.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.grey.shade500,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: _rooms.length,
+                itemBuilder: (context, index) {
+                  final room = _rooms[index];
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 8,
+                      ),
+                      leading: CircleAvatar(
+                        backgroundColor: Colors.blueAccent.withValues(alpha: 0.1),
+                        child: const Icon(
+                          Icons.meeting_room,
+                          color: Colors.blueAccent,
+                        ),
+                      ),
+                      title: Text(
+                        'Room ${room.name}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                        ),
+                      ),
+                      subtitle:
+                          widget.isAttendanceMode &&
+                                  _roomStats.containsKey(room.id)
+                              ? Text(
+                                  _roomStats[room.id]!,
+                                  style: TextStyle(
+                                    color: Colors.green.shade700,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                )
+                              : null,
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _onRoomTapped(room),
+                    ),
+                  );
+                },
+              ),
       ),
     );
   }

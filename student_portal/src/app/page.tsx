@@ -7,7 +7,7 @@ import { format, addHours, parseISO } from 'date-fns';
 import { GoogleOAuthProvider, GoogleLogin } from '@react-oauth/google';
 import { jwtDecode } from "jwt-decode";
 
-const API_BASE = 'http://localhost:3000/api';
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'https://hostel-face-attendance-backend.vercel.app/api';
 // Replace this with your actual Google Client ID, or put it in .env.local as NEXT_PUBLIC_GOOGLE_CLIENT_ID
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '914993965383-2tsc34l4hghdn1kbrr9tfsrcif956v8i.apps.googleusercontent.com';
 

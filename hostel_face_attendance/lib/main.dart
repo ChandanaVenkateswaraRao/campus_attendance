@@ -7,7 +7,9 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'models/models.dart';
 import 'ui/home_screen.dart';
 import 'ui/auth_screen.dart';
+import 'ui/app_lock_screen.dart';
 import 'services/auth_service.dart';
+import 'services/app_lock_service.dart';
 import 'services/sync_service.dart';
 
 late Isar globalIsar;
@@ -25,10 +27,68 @@ void main() async {
   runApp(MyApp(isar: globalIsar));
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   final Isar isar;
   
   const MyApp({super.key, required this.isar});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  final AppLockService _appLockService = AppLockService();
+  final AuthService _authService = AuthService();
+  bool _isLocked = false;
+  late final Future<bool> _startupFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startupFuture = _initializeApp();
+  }
+
+  Future<bool> _initializeApp() async {
+    final loggedIn = await _authService.isLoggedIn();
+    if (loggedIn) {
+      final lockEnabled = await _appLockService.isLockEnabled();
+      if (lockEnabled && mounted) {
+        setState(() => _isLocked = true);
+      }
+      try {
+        await SyncService(globalIsar).restoreFromCloud();
+      } catch (e) {
+        // Ignore failure on splash, let user retry later if needed
+      }
+    } else {
+      await Future.delayed(const Duration(seconds: 2));
+    }
+    return loggedIn;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _lockIfEnabled();
+    }
+  }
+
+  Future<void> _lockIfEnabled() async {
+    if (_isLocked) return;
+    final loggedIn = await _authService.isLoggedIn();
+    if (!loggedIn) return;
+    final lockEnabled = await _appLockService.isLockEnabled();
+    if (lockEnabled && mounted) {
+      setState(() => _isLocked = true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,19 +99,24 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo.shade800),
         useMaterial3: true,
       ),
+      builder: (context, child) {
+        return Stack(
+          children: [
+            ?child,
+            if (_isLocked)
+              AppLockScreen(
+                appLockService: _appLockService,
+                onUnlocked: () {
+                  if (mounted) {
+                    setState(() => _isLocked = false);
+                  }
+                },
+              ),
+          ],
+        );
+      },
       home: FutureBuilder<bool>(
-        future: AuthService().isLoggedIn().then((loggedIn) async {
-          if (loggedIn) {
-            try {
-              await SyncService(globalIsar).restoreFromCloud();
-            } catch (e) {
-              // Ignore failure on splash, let user retry later if needed
-            }
-          } else {
-            await Future.delayed(const Duration(seconds: 2));
-          }
-          return loggedIn;
-        }),
+        future: _startupFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return Scaffold(
